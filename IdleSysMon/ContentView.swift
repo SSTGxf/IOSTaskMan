@@ -3,7 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @StateObject private var streamer = NetworkStreamer()
     @State private var currentStats: TelemetryPayload?
-    private let monitor = SystemMonitor()
+    @State private var monitor = SystemMonitor()
     private let timer = Timer.publish(every: 2.0, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -22,17 +22,25 @@ struct ContentView: View {
                 }
                 .padding(.horizontal)
 
+                VStack(spacing: 8) {
+                    TextField("http://PC-IP:8081/telemetry", text: $streamer.endpoint)
+                        .keyboardType(.URL).autocapitalization(.none).disableAutocorrection(true)
+                    SecureField("PC pairing token", text: $streamer.token)
+                        .autocapitalization(.none).disableAutocorrection(true)
+                }
+                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal)
                 if let stats = currentStats {
                     HStack(spacing: 20) {
-                        MetricCard(title: "CPU LOAD", value: String(format: "%.1f%%", stats.cpuPercent), color: .cyan)
-                        MetricCard(title: "RAM USED", value: String(format: "%.1f / %.0f GB", stats.memoryUsedGb, stats.memoryTotalGb), color: .purple)
+                        MetricCard(title: "CPU LOAD", value: stats.cpuPercent.map { String(format: "%.1f%%", $0) } ?? "Unavailable", color: .cyan)
+                        MetricCard(title: "RAM USED", value: String(format: "%.1f / %.0f GiB", stats.memoryUsedGb, stats.memoryTotalGb), color: .purple)
                     }
                     HStack(spacing: 20) {
                         MetricCard(title: "BATTERY", value: "\(stats.batteryLevel)% \(stats.batteryState)", color: .green)
                         MetricCard(title: "THERMAL", value: stats.thermalState, color: .yellow)
                     }
                     HStack(spacing: 20) {
-                        MetricCard(title: "STORAGE FREE", value: String(format: "%.1f GB", stats.storageFreeGb), color: .blue)
+                        MetricCard(title: "STORAGE FREE", value: String(format: "%.1f GiB", stats.storageFreeGb), color: .blue)
                         MetricCard(title: "NETWORK", value: stats.network, color: .orange)
                     }
                     Text("Streaming to PC  •  \(stats.deviceName)  •  \(stats.model)")
@@ -50,6 +58,7 @@ struct ContentView: View {
             UIApplication.shared.isIdleTimerDisabled = true
             streamer.start()
         }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onReceive(timer) { _ in
             let stats = monitor.collect(network: streamer.currentNetwork)
             currentStats = stats
