@@ -196,7 +196,13 @@ class App(tk.Tk):
     def _copy_token(self):
         self.clipboard_clear()
         self.clipboard_append(PAIR_TOKEN)
-        messagebox.showinfo("Pairing", "Token copied. Paste into IdleSysMon on your iPhone. Token changes when PC app restarts.")
+        dialog = tk.Toplevel(self)
+        dialog.title("Pair iPhone")
+        ttk.Label(dialog, text="Enter this token on your iPhone. It changes each PC app restart.").pack(padx=12, pady=8)
+        entry = ttk.Entry(dialog, width=40)
+        entry.insert(0, PAIR_TOKEN)
+        entry.config(state="readonly")
+        entry.pack(padx=12, pady=8)
 
     def _build_performance(self):
         ttk.Label(self.perf, text="Battery",
@@ -259,6 +265,8 @@ class App(tk.Tk):
     def _append_log(self, line):
         self.log_text.config(state="normal")
         self.log_text.insert("end", line + "\n")
+        if int(self.log_text.index("end-1c").split(".")[0]) > 1000:
+            self.log_text.delete("1.0", "101.0")
         self.log_text.see("end")
         self.log_text.config(state="disabled")
 
