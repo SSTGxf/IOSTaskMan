@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import Combine
 
 /// Streams telemetry JSON to the Phone Task Manager EXE on Seth's PC via HTTP POST.
 /// Primary target is the PC's Tailscale address; falls back to the LAN address.
@@ -8,12 +9,16 @@ class NetworkStreamer: ObservableObject {
     @Published var connectionStatus: String = "Disconnected"
     @Published var currentNetwork: String = "Offline"
 
-    private let primaryURL = URL(string: "http://100.82.180.53:8081/telemetry")!
-    private let fallbackURL = URL(string: "http://10.0.0.233:8081/telemetry")!
+    @Published var endpoint = UserDefaults.standard.string(forKey: "endpoint") ?? ""
+    @Published var token = UserDefaults.standard.string(forKey: "pairToken") ?? ""
+    private var inFlight = false
+    private var started = false
     private let pathMonitor = NWPathMonitor()
     private let monitorQueue = DispatchQueue(label: "IdleSysMonPathMonitor")
 
     func start() {
+        guard !started else { return }
+        started = true
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let net: String
             if path.status != .satisfied {
@@ -33,17 +38,18 @@ class NetworkStreamer: ObservableObject {
     }
 
     func send(_ payload: TelemetryPayload) {
+        guard !inFlight else { return }
+        guard let url = URL(string: endpoint.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme, ["http", "https"].contains(scheme), url.host != nil,
+              !token.isEmpty else { connectionStatus = "Configure pairing"; return }
+        UserDefaults.standard.set(endpoint, forKey: "endpoint")
+        UserDefaults.standard.set(token, forKey: "pairToken")
         guard let data = try? JSONEncoder().encode(payload) else { return }
-        let fallback = fallbackURL
-        post(data, to: primaryURL) { [weak self] ok in
-            if ok {
-                DispatchQueue.main.async { self?.connectionStatus = "Connected" }
-            } else {
-                self?.post(data, to: fallback) { [weak self] ok2 in
-                    DispatchQueue.main.async {
-                        self?.connectionStatus = ok2 ? "Connected (Wi-Fi)" : "Waiting…"
-                    }
-                }
+        inFlight = true
+        post(data, to: url) { [weak self] ok in
+            DispatchQueue.main.async {
+                self?.inFlight = false
+                self?.connectionStatus = ok ? "Connected" : "Waiting… (check address/token)"
             }
         }
     }
@@ -52,6 +58,7 @@ class NetworkStreamer: ObservableObject {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer " + token.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "Authorization")
         req.httpBody = data
         req.timeoutInterval = 2.0
         URLSession.shared.dataTask(with: req) { _, response, error in
