@@ -13,6 +13,11 @@ is ready to display them if a different phone-side source sends them later.
 """
 
 import json
+import hmac
+import secrets
+import time
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 import queue
 import socket
@@ -34,17 +39,21 @@ def app_dir():
 
 LOG_PATH = os.path.join(app_dir(), "PhoneTaskManager.log")
 
-data_queue = queue.Queue()
+PAIR_TOKEN = secrets.token_hex(16)
+logger = logging.getLogger('telemetry')
+logger.setLevel(logging.INFO)
+try:
+    logger.addHandler(RotatingFileHandler(LOG_PATH, maxBytes=1024*1024, backupCount=3, encoding='utf-8'))
+except OSError:
+    logger.addHandler(logging.NullHandler())
+
+data_queue = queue.Queue(maxsize=1)
 log_queue = queue.Queue()
 
 
 def log(msg):
     line = "{} {}".format(datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg)
-    try:
-        with open(LOG_PATH, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
-    except Exception:
-        pass
+    logger.info(msg)
     log_queue.put(line)
 
 
@@ -72,15 +81,27 @@ def local_ipv4_addresses():
 class TelemetryHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(5)
+
     def do_POST(self):
         if self.path != "/telemetry":
             self._send_json(404, {"status": "not_found"})
+            return
+        if not hmac.compare_digest(self.headers.get("Authorization", "").encode("utf-8"), ("Bearer " + PAIR_TOKEN).encode("utf-8")):
+            self.close_connection = True
+            self._send_json(401, {"status": "unauthorized"})
             return
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
-        body = self.rfile.read(length) if length > 0 else b""
+        if not 0 < length <= 16384:
+            self.close_connection = True
+            self._send_json(400, {"status": "invalid_length"})
+            return
+        body = self.rfile.read(length)
         try:
             data = json.loads(body.decode("utf-8"))
             if not isinstance(data, dict):
@@ -90,8 +111,17 @@ class TelemetryHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"status": "bad_json"})
             return
         data["__received_at__"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        data_queue.put(data)
-        log("Received telemetry: {}".format(json.dumps(data, separators=(",", ":"))))
+        try:
+            data_queue.put_nowait(data)
+        except queue.Full:
+            try:
+                data_queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                data_queue.put_nowait(data)
+            except queue.Full:
+                pass
         self._send_json(200, {"status": "ok"})
 
     def _send_json(self, code, payload):
@@ -140,6 +170,7 @@ class App(tk.Tk):
         self.status_label.pack(anchor="w")
         self.addr_label = ttk.Label(header, text="", style="Status.TLabel")
         self.addr_label.pack(anchor="w")
+        ttk.Button(header, text="Copy pairing token", command=self._copy_token).pack(anchor="w")
 
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=10, pady=8)
@@ -155,11 +186,17 @@ class App(tk.Tk):
         self._build_details()
         self._build_log()
 
+        self.last_seen = None
         self.server_error = None
         self.httpd = None
         self._start_server()
         self._update_addresses()
         self.after(250, self._poll)
+
+    def _copy_token(self):
+        self.clipboard_clear()
+        self.clipboard_append(PAIR_TOKEN)
+        messagebox.showinfo("Pairing", "Token copied. Paste into IdleSysMon on your iPhone. Token changes when PC app restarts.")
 
     def _build_performance(self):
         ttk.Label(self.perf, text="Battery",
@@ -255,6 +292,7 @@ class App(tk.Tk):
             self.status_label.config(text="Waiting for phone data...")
 
     def _apply_data(self, data):
+        self.last_seen = time.monotonic()
         batt = data.get("battery_level")
         if isinstance(batt, (int, float)):
             self.batt_bar["value"] = max(0, min(100, batt))
@@ -271,7 +309,7 @@ class App(tk.Tk):
             pct = max(0.0, min(100.0, used / total * 100.0))
             self.stor_bar["value"] = pct
             self.stor_value.config(
-                text="{:.1f} GB used of {:.1f} GB ({:.1f} GB free)".format(used, total, free))
+                text="{:.1f} GiB used of {:.1f} GiB ({:.1f} GiB free)".format(used, total, free))
         else:
             self.stor_bar["value"] = 0
             self.stor_value.config(text="—")
@@ -288,7 +326,7 @@ class App(tk.Tk):
             pct = max(0.0, min(100.0, ram_used / ram_total * 100.0))
             self.ram_bar["value"] = pct
             self.ram_value.config(
-                text="{:.1f} GB used of {:.1f} GB".format(ram_used, ram_total))
+                text="{:.1f} GiB used of {:.1f} GiB".format(ram_used, ram_total))
         else:
             self.ram_bar["value"] = 0
             self.ram_value.config(text="Not available")
@@ -312,6 +350,10 @@ class App(tk.Tk):
             except queue.Empty:
                 break
             self._append_log(line)
+        if self.last_seen is not None and time.monotonic() - self.last_seen > 6:
+            self.status_label.config(text="Disconnected | displayed values are stale", style="Warn.TLabel")
+        elif self.last_seen is not None:
+            self.status_label.config(style="Status.TLabel")
         self.after(250, self._poll)
 
 
