@@ -1,5 +1,7 @@
 # IOSTaskMan — Wi-Fi developer backend v0.4.0
 
+**Start here:** [Windows PowerShell installation and hardware test](WINDOWS-TEST.md).
+
 See [wireless discovery, trust, developer tunnel and live telemetry setup](docs/WIRELESS.md). The original companion mode below remains available as a fallback.
 
 # IOSTaskMan
