@@ -1,3 +1,7 @@
+# IOSTaskMan — Wi-Fi developer backend v0.1.0
+
+See [wireless discovery and setup](docs/WIRELESS.md). The original companion mode below remains available as a fallback.
+
 # IOSTaskMan
 
 Windows Task Manager, but for your iPhone — an EXE on the PC that shows your phone's live telemetry instead of the computer's.
