@@ -1,6 +1,6 @@
-# IOSTaskMan — Wi-Fi developer backend v0.3.0
+# IOSTaskMan — Wi-Fi developer backend v0.4.0
 
-See [wireless discovery, trust and developer tunnel setup](docs/WIRELESS.md). The original companion mode below remains available as a fallback.
+See [wireless discovery, trust, developer tunnel and live telemetry setup](docs/WIRELESS.md). The original companion mode below remains available as a fallback.
 
 # IOSTaskMan
 

@@ -7,6 +7,7 @@ from .discovery import discovery_snapshot
 from .probe import probe
 from .pairing import verify, TrustRequired, WrongDevice
 from .tunnel import inspect_session
+from .telemetry import monitor
 
 def developer_args(parser):
     parser.add_argument("host", help="Selected phone's local Wi-Fi IP")
@@ -34,6 +35,10 @@ def main():
     tunnel = sub.add_parser("tunnel", help="Open Wi-Fi developer tunnel and Instruments")
     developer_args(tunnel)
     tunnel.add_argument("--hold", type=int, choices=range(0, 3601), default=0, metavar="SECONDS")
+    live = sub.add_parser("monitor", help="Stream system telemetry over Wi-Fi as JSON lines")
+    developer_args(live)
+    live.add_argument("--interval-ms", type=int, default=500)
+    live.add_argument("--samples", type=int, default=0, help="0 streams until Ctrl+C")
     args = parser.parse_args()
     try:
         if args.command == "scan":
@@ -43,8 +48,13 @@ def main():
             result = asyncio.run(probe(args.host))
         elif args.command == "connect":
             result = asyncio.run(verify(args.host, args.udid, args.pair_records))
-        else:
+        elif args.command == "tunnel":
             asyncio.run(inspect_session(args.host, hold=args.hold, **developer_options(args)))
+            return 0
+        else:
+            if not 250 <= args.interval_ms <= 5000 or args.samples < 0:
+                parser.error("interval must be 250–5000 ms and samples >= 0")
+            asyncio.run(monitor(args.host, args.interval_ms, args.samples, **developer_options(args)))
             return 0
         print(json.dumps(result, indent=2))
         return 0

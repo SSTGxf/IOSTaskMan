@@ -1,4 +1,4 @@
-# IOSTaskMan Wi-Fi backend v0.3 — Developer tunnel
+# IOSTaskMan Wi-Fi backend v0.4 — Live telemetry
 
 Windows-first native developer-service backend, separate from the legacy companion app.
 
@@ -34,3 +34,11 @@ Opens a Wi-Fi-only userspace tunnel and verifies RemoteXPC service discovery and
     python -m iostaskman tunnel 192.168.1.20 --remote-id RECORD_ID --udid DEVICE_UDID --remote-port 49152
 
 Use the actual advertised port and local record identifier. RemotePairing authenticates using the existing record and TCP/TLS PSK; no automatic trust creation. The userspace provider is selected explicitly to prevent upstream USB fallback. CoreDeviceProxy uses Apple's existing trusted service transport; do not assume equivalent end-to-end encryption without verification. The tunnel lives only in this process and closes on exit. No system TUN driver or admin privileges are intended. Developer Mode and a compatible mounted developer disk image may be required; this version does not modify either. Windows/device compatibility remains unverified. No remote services are exposed by IOSTaskMan.
+
+## v0.4 — Live telemetry
+
+    python -m iostaskman monitor 192.168.1.20 --interval-ms 500 --samples 20
+
+Use the same --remote-id, --udid and --remote-port options as tunnel when using RemotePairing. Omit --samples to stream until Ctrl+C. Output is one JSON object per system CPU sample. The first CPU sample is discarded as unreliable. RAM counters are preserved as reported, and a used percentage estimate is emitted only when used/free/physical counts reconcile; byte conversion requires an explicitly reported page size. Missing or invalid values are null, never fake zeros. Battery and storage come from remote Lockdown domains, refreshed approximately every five seconds plus query time; data may be unavailable on some iOS versions. Storage capacity and data-volume available bytes are separate measurements, not a derived system-wide usage percentage. Processes are not exported in this release. A 15-second sample stall terminates the session; Ctrl+C and normal completion close the tunnel. No automatic reconnect yet.
+
+This is a CLI backend preview; the existing Tkinter companion dashboard is unchanged. Test with the physical phone before considering this release functional. No IPA or EXE is produced.
