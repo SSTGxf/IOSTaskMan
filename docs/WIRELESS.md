@@ -1,4 +1,4 @@
-# IOSTaskMan Wi-Fi backend v0.1 — Discovery
+# IOSTaskMan Wi-Fi backend v0.2 — Discovery and trust
 
 Windows-first native developer-service backend, separate from the legacy companion app.
 
@@ -14,3 +14,13 @@ Replace the example address with your own phone's advertised address. Use the sa
 Tests: `python -m unittest discover -s tests -v`. Physical device and Windows testing are pending.
 
 Protocol foundation: https://github.com/doronz88/pymobiledevice3 (GPL-3.0-or-later). Review distribution/license obligations before bundling an EXE; dependencies are installed separately in this source preview.
+
+## v0.2 — Verify Apple trust
+
+    .venv\Scripts\python.exe -m iostaskman connect 192.168.1.20
+
+The connect command opens a Wi-Fi Lockdown session using Apple's existing host trust records through pymobiledevice3. It reads only identity and Developer Mode status, then closes the session. It does not start an Instruments service, mount images, change Developer Mode, create a new trust record or fall back to USB. A successful trusted_lockdown result does not mean a developer tunnel is running.
+
+Optionally specify --udid to enforce the intended device, or --pair-records PATH to use an existing local folder of Apple pairing records. Pair records contain private credentials: never upload them or commit them. If no existing trust works, initial iPhone setup may require a cable with Apple's Trust This Computer prompt and Wi-Fi connections enabled. No bypass is attempted. A null developer_mode means unsupported or unreadable, not disabled. Enable it manually in Settings > Privacy & Security if needed.
+
+The RemotePairing route and CoreDevice tunnel are deferred to v0.3. Windows and physical device validation are pending.

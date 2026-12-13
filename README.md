@@ -1,6 +1,6 @@
-# IOSTaskMan — Wi-Fi developer backend v0.1.0
+# IOSTaskMan — Wi-Fi developer backend v0.2.0
 
-See [wireless discovery and setup](docs/WIRELESS.md). The original companion mode below remains available as a fallback.
+See [wireless discovery, trust verification and setup](docs/WIRELESS.md). The original companion mode below remains available as a fallback.
 
 # IOSTaskMan
 

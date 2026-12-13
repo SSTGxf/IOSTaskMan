@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.plist.local
+pair_records/
+*.log
+build/
+dist/
