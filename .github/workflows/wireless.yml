@@ -1,0 +1,33 @@
+name: Wireless backend tests
+on:
+  push:
+    paths:
+      - 'iostaskman/**'
+      - 'tests/**'
+      - 'requirements-wireless.txt'
+      - '.github/workflows/wireless.yml'
+  pull_request:
+    paths:
+      - 'iostaskman/**'
+      - 'tests/**'
+      - 'requirements-wireless.txt'
+      - '.github/workflows/wireless.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-wireless.txt
+      - run: python -m compileall -q iostaskman tests
+      - run: python -m unittest discover -s tests -v
+      - run: python -m iostaskman --version
+      - run: python -c "from pymobiledevice3.lockdown import create_using_tcp, create_using_mobdev2; from zeroconf import ServiceBrowser, Zeroconf"
