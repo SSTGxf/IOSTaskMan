@@ -12,7 +12,11 @@ apps can read system-wide CPU load and RAM on the phone itself, so the EXE
 is ready to display them if a different phone-side source sends them later.
 """
 
+import hmac
 import json
+import math
+import secrets
+import time
 import os
 import queue
 import socket
@@ -24,6 +28,26 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from tkinter import messagebox, scrolledtext, ttk
 
 PORT = 8081
+MAX_BODY = 8192
+PAIRING_TOKEN = secrets.token_urlsafe(24)
+STALE_SECONDS = 8
+
+def valid_telemetry(data):
+    if not isinstance(data, dict) or not isinstance(data.get("device_name"), str) or not data["device_name"].strip():
+        return False
+    for key in ("device_name", "model", "ios_version", "battery_state", "network", "timestamp", "thermal_state"):
+        if key in data and (not isinstance(data[key], str) or len(data[key]) > 256):
+            return False
+    for key in ("battery_level", "cpu_percent", "storage_free_gb", "storage_total_gb", "memory_used_gb", "memory_total_gb"):
+        value = data.get(key)
+        if value is None:
+            continue
+        if type(value) not in (int, float) or not 0 <= value <= (100 if key in ("battery_level", "cpu_percent") else 1000000) or not math.isfinite(value):
+            return False
+    for used, total in (("memory_used_gb", "memory_total_gb"), ("storage_free_gb", "storage_total_gb")):
+        if data.get(used) is not None and data.get(total) is not None and data[used] > data[total]:
+            return False
+    return True
 
 
 def app_dir():
@@ -34,8 +58,14 @@ def app_dir():
 
 LOG_PATH = os.path.join(app_dir(), "PhoneTaskManager.log")
 
-data_queue = queue.Queue()
-log_queue = queue.Queue()
+data_queue = queue.Queue(maxsize=64)
+log_queue = queue.Queue(maxsize=256)
+
+def offer(q, value):
+    try:
+        q.put_nowait(value)
+    except queue.Full:
+        pass
 
 
 def log(msg):
@@ -45,7 +75,7 @@ def log(msg):
             f.write(line + "\n")
     except Exception:
         pass
-    log_queue.put(line)
+    offer(log_queue, line)
 
 
 def local_ipv4_addresses():
@@ -72,26 +102,47 @@ def local_ipv4_addresses():
 class TelemetryHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(5)
+
     def do_POST(self):
+        self.close_connection = True
         if self.path != "/telemetry":
             self._send_json(404, {"status": "not_found"})
             return
+        supplied = self.headers.get("Authorization", "")
+        if not hmac.compare_digest(supplied.encode("utf-8"), ("Bearer " + PAIRING_TOKEN).encode("utf-8")):
+            self._send_json(401, {"status": "pairing_required"})
+            return
+        if self.headers.get("Transfer-Encoding"):
+            self._send_json(400, {"status": "unsupported_encoding"})
+            return
         try:
-            length = int(self.headers.get("Content-Length") or 0)
+            length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             length = 0
-        body = self.rfile.read(length) if length > 0 else b""
+        if not 0 < length <= MAX_BODY:
+            self._send_json(413 if length > MAX_BODY else 400, {"status": "invalid_length"})
+            return
         try:
+            body = self.rfile.read(length)
+            if len(body) != length:
+                raise ValueError("truncated body")
             data = json.loads(body.decode("utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError("JSON is not an object")
-        except Exception as e:
-            log("Rejected bad telemetry POST: {}".format(e))
-            self._send_json(400, {"status": "bad_json"})
+            if not valid_telemetry(data):
+                raise ValueError("invalid telemetry")
+        except (ValueError, UnicodeError, OSError, RecursionError):
+            self._send_json(400, {"status": "invalid_telemetry"})
             return
         data["__received_at__"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        data_queue.put(data)
-        log("Received telemetry: {}".format(json.dumps(data, separators=(",", ":"))))
+        data["__received_monotonic__"] = time.monotonic()
+        try:
+            data_queue.put_nowait(data)
+        except queue.Full:
+            self._send_json(503, {"status": "receiver_busy"})
+            return
+        # Do not log device identity or raw telemetry for every sample.
         self._send_json(200, {"status": "ok"})
 
     def _send_json(self, code, payload):
@@ -99,6 +150,7 @@ class TelemetryHandler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
@@ -110,7 +162,7 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Phone Task Manager")
-        self.geometry("620x580")
+        self.geometry("760x660")
         self.minsize(540, 500)
         self.configure(bg="#1e1e1e")
 
@@ -140,6 +192,15 @@ class App(tk.Tk):
         self.status_label.pack(anchor="w")
         self.addr_label = ttk.Label(header, text="", style="Status.TLabel")
         self.addr_label.pack(anchor="w")
+        ttk.Label(header, text="Pairing code (changes when receiver restarts):").pack(anchor="w")
+        code_row = ttk.Frame(header)
+        code_row.pack(fill="x")
+        code = ttk.Entry(code_row, width=36)
+        code.insert(0, PAIRING_TOKEN)
+        code.configure(state="readonly")
+        code.pack(side="left")
+        ttk.Button(code_row, text="Copy code", command=self._copy_code).pack(side="left", padx=6)
+        self.last_received = None
 
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=10, pady=8)
@@ -160,6 +221,10 @@ class App(tk.Tk):
         self._start_server()
         self._update_addresses()
         self.after(250, self._poll)
+
+    def _copy_code(self):
+        self.clipboard_clear()
+        self.clipboard_append(PAIRING_TOKEN)
 
     def _build_performance(self):
         ttk.Label(self.perf, text="Battery",
@@ -202,6 +267,7 @@ class App(tk.Tk):
             ("model", "Model"),
             ("ios_version", "iOS version"),
             ("network", "Network"),
+            ("thermal_state", "Thermal state"),
             ("timestamp", "Phone timestamp"),
             ("__received_at__", "Last updated (PC time)"),
         ]
@@ -234,9 +300,9 @@ class App(tk.Tk):
             self.status_label.config(
                 text="ERROR: port {} is already in use - close the other app and restart.".format(PORT),
                 style="Warn.TLabel")
-            self.after(100, lambda: messagebox.showerror(
+            self.after(100, lambda error=str(e): messagebox.showerror(
                 "Phone Task Manager",
-                "Could not listen on port {}.\n\n{}\n\nClose the other program using this port and restart.".format(PORT, e)))
+                "Could not listen on port {}.\n\n{}\n\nClose the other program using this port and restart.".format(PORT, error)))
             return
         t = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         t.start()
@@ -296,8 +362,8 @@ class App(tk.Tk):
             val = data.get(key)
             var.set(str(val) if val is not None else "—")
         recv = data.get("__received_at__", "")
-        self.status_label.config(
-            text="Last update: {}   |   Waiting for next post...".format(recv))
+        self.last_received = data["__received_monotonic__"]
+        self.status_label.config(text="Connected | Last update: {}".format(recv))
 
     def _poll(self):
         while True:
@@ -312,6 +378,8 @@ class App(tk.Tk):
             except queue.Empty:
                 break
             self._append_log(line)
+        if self.last_received is not None and time.monotonic() - self.last_received > STALE_SECONDS:
+            self.status_label.config(text="Disconnected | Values shown are stale")
         self.after(250, self._poll)
 
 

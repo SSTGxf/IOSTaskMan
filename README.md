@@ -1,21 +1,22 @@
 # IOSTaskMan
 
-Windows Task Manager, but for your iPhone — an EXE on the PC that shows your phone's live telemetry instead of the computer's.
+Windows Task Manager-style monitoring for your own iPhone. IdleSysMon (SwiftUI, iOS 16+) collects device-wide telemetry and sends it every two seconds to PhoneTaskManager (Python/Tkinter).
 
-## How it works
+## Pairing preview
 
-- **IdleSysMon** (iOS app, Swift) reads device-wide CPU load and RAM via Mach kernel APIs (`host_processor_info`, `host_statistics64`), plus battery, storage, network, and thermal state, and POSTs the telemetry as JSON to the PC every 2 seconds.
-- **PhoneTaskManager** (Windows EXE, Python + Tkinter) listens on port 8081 and displays the phone's telemetry Task Manager-style: Battery, Storage, CPU, and Memory bars, plus Details and Log tabs.
+1. Run `python PhoneTaskManager/phone_task_manager.py` on Windows. Allow inbound TCP 8081 on the trusted private network only.
+2. Install the iOS companion using Xcode and your own signing team.
+3. Open IdleSysMon. Allow Local Network access. Enter the PC IPv4 address shown by the receiver (without the port) and its generated pairing code, then tap Connect.
+4. A successful telemetry response changes the phone status to Connected. Restarting the PC receiver generates a new code; pair again.
 
-## Layout
+Prefer Tailscale on both devices for encrypted transport. Ordinary LAN HTTP does **not** encrypt the pairing code or telemetry: use it only on a trusted private network. Never port-forward the receiver or expose it to the Internet. The bearer code authenticates requests but is not encryption. Only private IPv4 and Tailscale-range IPv4 addresses are supported in this preview. The older unauthenticated Shortcut sender must add the same Authorization header.
 
-- `IdleSysMon/` — the iOS app source (Xcode project). See `IdleSysMon-README.md` for build/install steps.
-- `PhoneTaskManager/phone_task_manager.py` — the PC receiver source. Build with PyInstaller into `PhoneTaskManager.exe`.
+## Build and tests
 
-## Telemetry
-
-The phone POSTs JSON to `http://<PC-IP>:8081/telemetry` (Tailscale `100.82.180.53` or LAN `10.0.0.233`). Fields are snake_case: `device_name`, `model`, `ios_version`, `battery_level`, `battery_state`, `storage_free_gb`, `storage_total_gb`, `network`, `timestamp`, `cpu_percent`, `memory_used_gb`, `memory_total_gb`, `thermal_state`.
+- Windows: Python 3 with Tkinter; optional EXE: `python -m pip install pyinstaller`, then `python -m PyInstaller --onefile --windowed --name PhoneTaskManager PhoneTaskManager/phone_task_manager.py`.
+- Receiver tests: `python -m unittest discover -s PhoneTaskManager -p "test_*.py"`.
+- iOS: open `IdleSysMon.xcodeproj` in Xcode, select your signing team and a physical iPhone, and build/run. Developer Mode may be required. See [iOS notes](IdleSysMon-README.md).
 
 ## Limits
 
-iOS sandboxes per-process stats, so the app reports device-wide CPU/RAM only — no per-app process list. The app must stay in the foreground to stream.
+CPU and RAM are device-wide estimates from Mach APIs; physical-device validation is still required. Per-app process monitoring is restricted by iOS sandboxing. The companion must remain in the foreground for continuous streaming. This pairing preview is source code, not a signed IPA or verified Windows EXE.
