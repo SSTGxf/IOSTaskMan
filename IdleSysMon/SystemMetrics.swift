@@ -86,13 +86,14 @@ class SystemMonitor {
         }
 
         let ticksPerCPU = Int(CPU_STATE_MAX) // 4: user, system, idle, nice
+        guard Int(cpuInfoCount) >= Int(cpuCount) * ticksPerCPU else { return 0.0 }
         var current: [[UInt32]] = []
         current.reserveCapacity(Int(cpuCount))
         for i in 0..<Int(cpuCount) {
             let base = i * ticksPerCPU
             var ticks: [UInt32] = []
             for j in 0..<ticksPerCPU {
-                ticks.append(UInt32(info[base + j]))
+                ticks.append(UInt32(bitPattern: info[base + j]))
             }
             current.append(ticks)
         }
@@ -106,7 +107,7 @@ class SystemMonitor {
         var idleDiff: Double = 0
         for (prev, cur) in zip(previousTicks, current) {
             for j in 0..<ticksPerCPU {
-                let diff = Double(cur[j]) - Double(prev[j])
+                let diff = Double(cur[j] &- prev[j])
                 totalDiff += diff
                 if j == CPU_STATE_IDLE { idleDiff += diff }
             }
@@ -123,8 +124,9 @@ class SystemMonitor {
         var count = mach_msg_type_number_t(
             MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size
         )
+        let capacity = Int(count)
         let result = withUnsafeMutablePointer(to: &stats) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: capacity) {
                 host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
             }
         }

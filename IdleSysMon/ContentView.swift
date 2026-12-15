@@ -1,16 +1,20 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @StateObject private var streamer = NetworkStreamer()
     @State private var currentStats: TelemetryPayload?
-    private let monitor = SystemMonitor()
+    @State private var monitor = SystemMonitor()
+    @AppStorage("receiverAddress") private var receiverAddress = ""
+    @State private var pairingCode = ""
     private let timer = Timer.publish(every: 2.0, on: .main, in: .common).autoconnect()
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            VStack(spacing: 24) {
+            ScrollView {
+            VStack(spacing: 18) {
                 HStack {
                     Text("IDLESYSMON")
                         .font(.headline)
@@ -22,6 +26,26 @@ struct ContentView: View {
                 }
                 .padding(.horizontal)
 
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("PC IPv4 address", text: $receiverAddress)
+                        .keyboardType(.decimalPad)
+                        .autocorrectionDisabled()
+                        .disabled(streamer.isPaired)
+                    SecureField("Pairing code from PC", text: $pairingCode)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .disabled(streamer.isPaired)
+                    Button(streamer.isPaired ? "Disconnect" : "Connect") {
+                        if streamer.isPaired { streamer.disconnect() }
+                        else {
+                            streamer.pair(address: receiverAddress, code: pairingCode)
+                            if streamer.isPaired { pairingCode = "" }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal)
                 if let stats = currentStats {
                     HStack(spacing: 20) {
                         MetricCard(title: "CPU LOAD", value: String(format: "%.1f%%", stats.cpuPercent), color: .cyan)
@@ -35,7 +59,7 @@ struct ContentView: View {
                         MetricCard(title: "STORAGE FREE", value: String(format: "%.1f GB", stats.storageFreeGb), color: .blue)
                         MetricCard(title: "NETWORK", value: stats.network, color: .orange)
                     }
-                    Text("Streaming to PC  •  \(stats.deviceName)  •  \(stats.model)")
+                    Text("\(stats.deviceName)  •  \(stats.model)")
                         .font(.caption)
                         .foregroundColor(.gray)
                 } else {
@@ -44,11 +68,17 @@ struct ContentView: View {
                 }
             }
             .padding()
+            }
         }
+        .preferredColorScheme(.dark)
         .onAppear {
             // Prevents iPhone from ever sleeping or locking while the app is open.
             UIApplication.shared.isIdleTimerDisabled = true
             streamer.start()
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            streamer.disconnect()
         }
         .onReceive(timer) { _ in
             let stats = monitor.collect(network: streamer.currentNetwork)
