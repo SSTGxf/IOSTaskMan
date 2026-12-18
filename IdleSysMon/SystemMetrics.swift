@@ -13,7 +13,7 @@ struct TelemetryPayload: Codable {
     let storageTotalGb: Double
     let network: String
     let timestamp: String
-    let cpuPercent: Double
+    let cpuPercent: Double?
     let memoryUsedGb: Double
     let memoryTotalGb: Double
     let thermalState: String
@@ -65,7 +65,7 @@ class SystemMonitor {
 
     // MARK: - CPU (device-wide, via Mach host_processor_info)
 
-    private func getCPUUsage() -> Double {
+    private func getCPUUsage() -> Double? {
         var cpuCount: natural_t = 0
         var cpuInfo: processor_info_array_t?
         var cpuInfoCount: mach_msg_type_number_t = 0
@@ -77,7 +77,7 @@ class SystemMonitor {
             &cpuInfo,
             &cpuInfoCount
         )
-        guard result == KERN_SUCCESS, let info = cpuInfo else { return 0.0 }
+        guard result == KERN_SUCCESS, let info = cpuInfo else { return nil }
 
         // host_processor_info allocates memory we must free.
         defer {
@@ -92,26 +92,26 @@ class SystemMonitor {
             let base = i * ticksPerCPU
             var ticks: [UInt32] = []
             for j in 0..<ticksPerCPU {
-                ticks.append(UInt32(info[base + j]))
+                ticks.append(UInt32(bitPattern: info[base + j]))
             }
             current.append(ticks)
         }
 
         defer { previousTicks = current }
         guard previousTicks.count == current.count, !previousTicks.isEmpty else {
-            return 0.0 // First sample establishes the baseline; no diff yet.
+            return nil // First sample establishes the baseline; no diff yet.
         }
 
         var totalDiff: Double = 0
         var idleDiff: Double = 0
         for (prev, cur) in zip(previousTicks, current) {
             for j in 0..<ticksPerCPU {
-                let diff = Double(cur[j]) - Double(prev[j])
+                let diff = Double(cur[j] &- prev[j])
                 totalDiff += diff
                 if j == CPU_STATE_IDLE { idleDiff += diff }
             }
         }
-        guard totalDiff > 0 else { return 0.0 }
+        guard totalDiff > 0 else { return nil }
         return max(0.0, min(100.0, (1.0 - idleDiff / totalDiff) * 100.0))
     }
 
